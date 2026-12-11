@@ -1,0 +1,9 @@
+.env
+*.key
+node_modules/
+.vercel/
+web/.vercel/
+web/index.old.html.bak
+cache/
+broadcast/
+out/

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ShipProof · Get paid safely</title>
+<style>
+:root{color-scheme:light dark;--bg:#f1f4f3;--card:#fff;--ink:#12262b;--mute:#566a70;--line:#d3dddc;--go:#0c6b5f;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1a1d;--card:#16262a;--ink:#e6efee;--mute:#99adb0;--line:#2c4146;--go:#4cc2ad;--on:#06201c}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0 auto;max-width:36rem;padding:1.25rem 1rem 3rem;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+h1{margin:0;font-size:1.7rem}h2{font-size:1.05rem;margin:0 0 .5rem}
+.badge{font-size:.8rem;border:1px solid #c98a12;border-radius:99px;padding:.1rem .6rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1.1rem;margin:1rem 0}
+label{display:block;font-size:.9rem;font-weight:600;margin-top:.7rem}
+small,.mute{color:var(--mute);font-weight:400}
+input{width:100%;font:inherit;padding:.6rem;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:600;padding:.6rem 1rem;margin:.6rem .4rem 0 0;border-radius:8px;border:1px solid var(--go);background:var(--go);color:var(--on);cursor:pointer}
+button.alt{background:transparent;color:var(--go)}button:disabled{opacity:.5;cursor:wait}
+button:focus-visible,input:focus-visible{outline:3px solid #c98a12}
+nav{display:flex;gap:.4rem}nav button{flex:1;min-width:0;margin:0;padding:.6rem .25rem;font-size:.95rem;background:transparent;color:var(--ink);border-color:var(--line)}
+nav button[aria-pressed=true]{background:var(--go);color:var(--on)}
+ol{display:grid;grid-template-columns:repeat(4,1fr);list-style:none;padding:0;margin:.8rem 0;gap:.5rem;font-size:.75rem}
+li{min-width:0;overflow-wrap:anywhere;border-top:5px solid var(--line);padding-top:.3rem;color:var(--mute)}
+li.on{border-color:var(--go);color:var(--ink);font-weight:600}
+.amt{font-size:2rem;font-weight:700}
+#log{position:sticky;bottom:0;word-break:break-word}a{color:var(--go)}
+</style></head><body>
+<header><h1>ShipProof</h1><span class="badge">Testnet only</span></header>
+<p class="mute">Lock the payment, deliver the work, get paid with a receipt.</p>
+<button id="connect">Connect wallet</button><button id="mint" class="alt">Get 1000 test USDC</button>
+
+<div class="card">
+<nav aria-label="Your role"><button data-role="client">Client</button><button data-role="freelancer">Freelancer</button><button data-role="arbiter">Arbiter</button></nav>
+<label for="id">Deal number</label><input id="id" type="number" min="1" placeholder="Example: 1">
+<button id="load" class="alt">Open deal</button></div>
+
+<div class="card" id="deal" hidden>
+<ol id="steps"><li>Created</li><li>Funds locked</li><li>Submitted</li><li>Closed</li></ol>
+<div class="amt" id="amt"></div>
+<p id="next"></p>
+<div id="fileBox" hidden><label for="file">Your finished work <small>Only its fingerprint goes on-chain. Send the file to your client yourself.</small></label><input id="file" type="file"></div>
+<div id="pctBox" hidden><label for="pct">Share for the freelancer (%)</label><input id="pct" type="number" min="0" max="100" value="50"></div>
+<button id="fund">Lock funds</button><button id="submit">Submit work</button><button id="approve">Approve and pay</button>
+<button id="claim">Claim payment</button><button id="dispute" class="alt">Dispute</button><button id="refund">Refund me</button>
+<button id="resolve">Decide split</button><button id="timeoutSplit">Split 50/50</button>
+<p class="mute" id="parties"></p></div>
+
+<div class="card" id="new"><h2>Start a new deal</h2>
+<label for="worker">Freelancer’s wallet address</label><input id="worker" placeholder="0x…">
+<label for="arbiter">Arbiter’s wallet address <small>Settles disputes</small></label><input id="arbiter" placeholder="0x…">
+<label for="amount">Payment (test USDC)</label><input id="amount" type="number" min="1" placeholder="100">
+<label for="hours">Hours to deliver</label><input id="hours" type="number" min="1" value="24">
+<label for="window">Review time in seconds <small>If the client stays silent this long, the freelancer can claim. 120 suits a demo.</small></label><input id="window" type="number" min="1" value="120">
+<button id="create">Create deal</button></div>
+
+<div class="card" id="log" role="status">Connect MetaMask to start.</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<script>
+const ESCROW = "0x96aDf394A94595f8df667bb849F3B688D7937D71";
+const TOKEN  = "0x6D3eA675a45681CDDAd0d193FaAd0DdC39C59b63";
+const escrowAbi = [
+ "function create(address,address,uint256,uint64,uint64) returns (uint256)",
+ "function fund(uint256)","function submit(uint256,bytes32)","function approve(uint256)",
+ "function claim(uint256)","function dispute(uint256)","function resolve(uint256,uint256)",
+ "function timeoutSplit(uint256)","function refund(uint256)",
+ "function getDeal(uint256) view returns (tuple(address client,address freelancer,address arbiter,uint256 amount,uint64 deadline,uint64 reviewWindow,uint64 since,bytes32 fileHash,uint8 state))",
+ "event Created(uint256 indexed id,address indexed client,address indexed freelancer,uint256 amount)"];
+const tokenAbi = ["function mint(address,uint256)","function approve(address,uint256) returns (bool)"];
+const $ = x => document.getElementById(x);
+const ACTIONS = ["fund","submit","approve","claim","dispute","refund","resolve","timeoutSplit"];
+let provider, signer, escrow, token, role = "client", shown = "";
+const short = a => a.slice(0,6) + "…" + a.slice(-4);
+const say = (t, hash) => {
+  $("log").textContent = t + " ";
+  if(hash){ const a = document.createElement("a"); a.href = "https://amoy.polygonscan.com/tx/" + hash; a.target = "_blank"; a.rel = "noopener"; a.textContent = "View receipt"; $("log").append(a); }
+};
+function setRole(r){
+  role = r;
+  document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", b.dataset.role === r));
+  $("new").hidden = r !== "client";
+}
+async function connect(){
+  if(!window.ethereum) throw new Error("Install MetaMask first");
+  await ethereum.request({method:"eth_requestAccounts"});
+  await ethereum.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x13882"}]});
+  provider = new ethers.BrowserProvider(ethereum);
+  signer = await provider.getSigner();
+  escrow = new ethers.Contract(ESCROW, escrowAbi, signer);
+  token = new ethers.Contract(TOKEN, tokenAbi, signer);
+  $("connect").textContent = "Connected " + short(signer.address);
+  say("Wallet connected.");
+}
+// Amoy rejects tips under 25 gwei, and some RPCs don't report fees, so set them here.
+const FEES = {maxPriorityFeePerGas: ethers.parseUnits("30","gwei"), maxFeePerGas: ethers.parseUnits("100","gwei")};
+async function send(contract, method, args, done){
+  const gas = await contract[method].estimateGas(...args, FEES);
+  const price = ethers.parseUnits("60","gwei");
+  say("Network fee about " + Number(ethers.formatEther(gas * price)).toFixed(4) + " POL. Confirm in your wallet.");
+  const tx = await contract[method](...args, FEES);
+  say("Waiting for the network…");
+  const receipt = await tx.wait();
+  say(done, tx.hash);
+  return receipt;
+}
+async function render(){
+  const id = $("id").value;
+  if(!signer || !id){ $("deal").hidden = true; return; }
+  const d = await escrow.getDeal(id), s = Number(d.state);
+  if(!s){ $("deal").hidden = true; say("No deal with that number."); return; }
+  const now = (await provider.getBlock("latest")).timestamp;
+  const me = signer.address, mine = d[role] === me;
+  const left = Number(d.since + d.reviewWindow) - now, late = now > Number(d.deadline);
+  const show = []; let text = "";
+  if(!mine) text = "To act as " + role + ", switch MetaMask to " + short(d[role]) + ".";
+  else if(s === 5) text = "This deal is complete. Check the receipt or your balance.";
+  else if(role === "client"){
+    if(s === 1){ if(late) text = "This deal expired."; else { show.push("fund"); text = "Lock the payment so work can start. You will confirm twice."; } }
+    if(s === 2){ if(late){ show.push("refund"); text = "The deadline passed with no work."; } else text = "Funds locked. Waiting for the freelancer."; }
+    if(s === 3){ show.push("approve"); if(left >= 0){ show.push("dispute"); text = "Work submitted. About " + left + " s left to review."; } else text = "Review time is over. The freelancer can now claim."; }
+    if(s === 4) text = "Waiting for the arbiter.";
+  } else if(role === "freelancer"){
+    if(s === 1) text = "Wait until the client locks the funds before you start.";
+    if(s === 2){ if(late) text = "The deadline has passed."; else { show.push("submit"); text = "The money is locked. Submit your work."; } }
+    if(s === 3){ if(left < 0){ show.push("claim"); text = "The client stayed silent. You can claim."; } else text = "Under review. You can claim in about " + (left+1) + " s."; }
+    if(s === 4) text = "Disputed. Waiting for the arbiter.";
+  } else {
+    if(s === 4){ show.push("resolve"); text = "Decide how to split the payment."; } else text = "Nothing to decide on this deal.";
+  }
+  if(mine && s === 4 && role !== "arbiter" && now > Number(d.since) + 604800) show.push("timeoutSplit");
+  $("deal").hidden = false;
+  $("amt").textContent = ethers.formatUnits(d.amount,6) + " test USDC";
+  $("next").textContent = text;
+  const step = [0,1,2,3,3,4][s];
+  [...$("steps").children].forEach((li,i) => li.className = i < step ? "on" : "");
+  ACTIONS.forEach(a => $(a).hidden = !show.includes(a));
+  $("fileBox").hidden = !show.includes("submit");
+  $("pctBox").hidden = !show.includes("resolve");
+  $("parties").textContent = "Client " + short(d.client) + " · Freelancer " + short(d.freelancer) + " · Arbiter " + short(d.arbiter);
+}
+// Pick the tab that matches the connected wallet
+async function open_(){
+  const id = $("id").value;
+  if(!id) throw new Error("Enter a deal number");
+  const d = await escrow.getDeal(id);
+  const found = ["client","freelancer","arbiter"].find(r => d[r] === signer.address);
+  if(found) setRole(found);
+  await render();
+}
+const act = async (method, args, done) => { await send(escrow, method, args, done); await render(); };
+const id = () => $("id").value;
+const handlers = {
+  connect: async () => { if(id()) await open_(); },
+  load: open_,
+  mint: () => send(token, "mint", [signer.address, ethers.parseUnits("1000",6)], "1000 test USDC added."),
+  async create(){
+    const deadline = Math.floor(Date.now()/1000 + Number($("hours").value)*3600);
+    const r = await send(escrow, "create", [$("worker").value.trim(), $("arbiter").value.trim(),
+      ethers.parseUnits($("amount").value,6), deadline, $("window").value], "Deal created.");
+    for(const l of r.logs){ const e = escrow.interface.parseLog(l); if(e && e.name === "Created") $("id").value = e.args.id; }
+    await render();
+  },
+  async fund(){
+    const d = await escrow.getDeal(id());
+    await send(token, "approve", [ESCROW, d.amount], "Allowance set. Now confirm the lock.");
+    await act("fund", [id()], "Funds locked.");
+  },
+  async submit(){
+    const f = $("file").files[0];
+    if(!f) throw new Error("Choose a file first");
+    await act("submit", [id(), ethers.keccak256(new Uint8Array(await f.arrayBuffer()))], "Work submitted.");
+  },
+  approve: () => act("approve", [id()], "✅ Paid to the freelancer."),
+  claim: () => act("claim", [id()], "✅ Payment claimed."),
+  dispute: () => act("dispute", [id()], "Dispute raised."),
+  refund: () => act("refund", [id()], "✅ Refunded."),
+  resolve: () => act("resolve", [id(), Math.round(Number($("pct").value)*100)], "✅ Dispute settled."),
+  timeoutSplit: () => act("timeoutSplit", [id()], "✅ Split 50/50.")
+};
+let busy = false;
+for(const [name, fn] of Object.entries(handlers)) $(name).onclick = async () => {
+  if(busy) return;
+  busy = true; $(name).disabled = true;
+  try{ if(name === "connect" || !signer) await connect(); await fn(); }
+  catch(e){ say("Could not do that: " + (e.reason || e.shortMessage || e.message)); }
+  busy = false; $(name).disabled = false;
+};
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { setRole(b.dataset.role); render().catch(e => say(e.shortMessage || e.message)); });
+setRole("client");
+setInterval(() => { if(!busy && !$("deal").hidden) render().catch(() => {}); }, 5000);
+if(window.ethereum) ethereum.on("accountsChanged", async () => {
+  if(!signer) return;
+  try{ await connect(); if(id()) await open_(); }catch(e){ say(e.shortMessage || e.message); }
+});
+</script></body></html>
